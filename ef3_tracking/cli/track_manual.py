@@ -14,8 +14,7 @@ import argparse
 import sys
 from typing import List
 
-from ._common import add_edge_config_args, edge_config_from_args
-from ..backends import build_edge_backend
+from ._common import add_edge_config_args, build_backend, edge_config_from_args
 from ..manual_tracker import ManualTracker
 from ..pipeline import TrackingPipeline
 from ..prompts import BoxPrompt, ManualSelection, PointPrompt
@@ -114,7 +113,7 @@ def main(argv: List[str] | None = None) -> int:
         obj_id=args.obj_id,
     )
 
-    backend = build_edge_backend(config)
+    backend = build_backend(args, reader=reader)
     tracker = ManualTracker(backend, label=f"obj{args.obj_id}")
 
     writer = None

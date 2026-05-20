@@ -33,6 +33,22 @@ pip install opencv-python-headless numpy Pillow pytest
 On Jetson Orin AGX use the JetPack-bundled CUDA + cuDNN; install PyTorch via
 the NVIDIA-provided wheel that matches your JetPack version.
 
+## Direct video input
+
+Both CLIs accept either an **MP4** (`.mp4`, `.mov`, `.avi`, `.mkv`, `.webm`) or
+a directory of JPEG / PNG frames as `--video`. SAM3 itself supports the same
+set (`sam3/sam3/model/io_utils.py`), so the predictor reads the video natively
+-- you don't need to pre-extract frames.
+
+To dry-run the pipeline on a real mp4 *without* downloading SAM3 weights, pass
+`--backend mock` -- it routes every call through a synthetic backend, so you
+get an annotated mp4 you can inspect before deploying to the edge device:
+
+```bash
+python -m ef3_tracking.cli.track_text \
+    --video sample.mp4 --output out.mp4 --prompt "the red car" --backend mock
+```
+
 ## Quick start -- text prompt
 
 ```bash

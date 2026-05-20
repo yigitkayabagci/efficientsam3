@@ -77,6 +77,39 @@ def test_edge_config_from_args_orin_agx_default():
     cfg = edge_config_from_args(args)
     assert cfg.precision == "fp16"
     assert cfg.backbone_type == "efficientvit"
+    assert args.backend == "sam3"
+
+
+def test_backend_flag_accepts_mock():
+    parser = build_text_parser()
+    args = parser.parse_args(
+        ["--video", "v", "--output", "o", "--prompt", "x", "--backend", "mock"]
+    )
+    assert args.backend == "mock"
+
+
+def test_build_backend_mock_returns_mock(tmp_path):
+    import argparse
+    import numpy as np
+    from PIL import Image
+
+    from ef3_tracking.backends.mock import MockBackend
+    from ef3_tracking.cli._common import build_backend
+    from ef3_tracking.video_io import VideoReader
+
+    # create one frame so VideoReader can read metadata
+    frame_dir = tmp_path / "frames"
+    frame_dir.mkdir()
+    Image.fromarray(np.zeros((40, 60, 3), dtype=np.uint8)).save(frame_dir / "00000.jpg")
+
+    parser = argparse.ArgumentParser()
+    add_edge_config_args(parser)
+    args = parser.parse_args(["--backend", "mock"])
+    reader = VideoReader(frame_dir)
+    backend = build_backend(args, reader=reader)
+    assert isinstance(backend, MockBackend)
+    assert backend.width == reader.width
+    assert backend.height == reader.height
 
 
 def test_edge_config_from_args_overrides():

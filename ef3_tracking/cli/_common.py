@@ -5,11 +5,23 @@ from __future__ import annotations
 import argparse
 
 from ..config import EdgeConfig
+from ..tracker import BackendProtocol
 
 
 def add_edge_config_args(parser: argparse.ArgumentParser) -> None:
     """Add the common edge-config flags to ``parser``."""
     group = parser.add_argument_group("edge config")
+    group.add_argument(
+        "--backend",
+        choices=["sam3", "mock"],
+        default="sam3",
+        help=(
+            "Which backend to use. 'sam3' loads the real EfficientSAM3 "
+            "predictor (default). 'mock' wires up a synthetic backend so the "
+            "pipeline can be exercised on any laptop -- handy for verifying "
+            "the CLI on an mp4 before deploying to the edge device."
+        ),
+    )
     group.add_argument(
         "--preset",
         choices=["orin-agx", "orin-nx", "cpu"],
@@ -91,3 +103,23 @@ def edge_config_from_args(args: argparse.Namespace) -> EdgeConfig:
     if args.max_resolution is not None:
         cfg.max_resolution = args.max_resolution
     return cfg
+
+
+def build_backend(args: argparse.Namespace, reader=None) -> BackendProtocol:
+    """Build either the real SAM3 backend or the offline mock.
+
+    ``reader`` (a :class:`VideoReader`) is used by the mock to size its
+    synthetic masks to match the input video; the real backend ignores it.
+    """
+    if args.backend == "mock":
+        from ..backends.mock import MockBackend
+
+        width = reader.width if reader is not None else 320
+        height = reader.height if reader is not None else 240
+        num_frames = reader.metadata.num_frames if reader is not None else 30
+        return MockBackend(num_frames=num_frames, width=width, height=height)
+
+    from ..backends import build_edge_backend
+
+    cfg = edge_config_from_args(args)
+    return build_edge_backend(cfg)

@@ -18,8 +18,7 @@ import argparse
 import sys
 from typing import List
 
-from ._common import add_edge_config_args, edge_config_from_args
-from ..backends import build_edge_backend
+from ._common import add_edge_config_args, build_backend, edge_config_from_args
 from ..pipeline import TrackingPipeline
 from ..text_tracker import TextTracker
 from ..video_io import VideoReader, VideoWriter
@@ -69,7 +68,7 @@ def main(argv: List[str] | None = None) -> int:
         return 2
 
     config = edge_config_from_args(args)
-    if not config.text_encoder_type:
+    if args.backend == "sam3" and not config.text_encoder_type:
         print(
             "ERROR: the active edge config has no text encoder; pass --text-encoder-type.",
             file=sys.stderr,
@@ -78,7 +77,7 @@ def main(argv: List[str] | None = None) -> int:
 
     reader = VideoReader(args.video, frame_stride=config.frame_stride)
 
-    backend = build_edge_backend(config)
+    backend = build_backend(args, reader=reader)
     tracker = TextTracker(backend)
 
     writer = None
