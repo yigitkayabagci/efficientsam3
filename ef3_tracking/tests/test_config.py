@@ -21,11 +21,24 @@ def test_orin_agx_preset_picks_efficientvit_and_fp16():
     assert cfg.text_encoder_type == "MobileCLIP-S0"
 
 
-def test_orin_nx_preset_skips_more_frames_than_agx():
+def test_orin_nx_preset_keeps_full_fps_but_tighter_memory():
+    """All edge presets default to frame_stride=1 so vehicle / fast-motion
+    tracking gets every source frame. NX trades VRAM, not FPS."""
     nx = EdgeConfig.for_orin_nx()
     agx = EdgeConfig.for_orin_agx()
-    assert nx.frame_stride >= agx.frame_stride
+    assert nx.frame_stride == 1
+    assert agx.frame_stride == 1
+    # NX still has tighter memory limits than AGX.
     assert nx.max_num_objects <= agx.max_num_objects
+    assert (nx.max_resolution or 0) <= (agx.max_resolution or 0)
+
+
+def test_all_edge_presets_default_to_full_fps():
+    """High-FPS use cases (e.g. car tracking) are the design target -- every
+    preset must default to frame_stride=1."""
+    for preset in (EdgeConfig.for_orin_agx, EdgeConfig.for_orin_nx, EdgeConfig.for_cpu):
+        cfg = preset()
+        assert cfg.frame_stride == 1, f"{preset.__name__} dropped frames by default"
 
 
 def test_cpu_preset_forces_cpu_device():

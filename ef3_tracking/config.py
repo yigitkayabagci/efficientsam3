@@ -60,7 +60,12 @@ class EdgeConfig:
 
     @classmethod
     def for_orin_agx(cls) -> "EdgeConfig":
-        """Recommended preset for NVIDIA Jetson Orin AGX (32GB)."""
+        """Recommended preset for NVIDIA Jetson Orin AGX (32GB).
+
+        Tuned for **high-FPS workloads** (vehicle / fast-motion tracking):
+        frame_stride=1 keeps every source frame, fp16 + EfficientViT-b0 keeps
+        inference fast enough to match a 30 FPS camera in real time.
+        """
         return cls(
             backbone_type="efficientvit",
             model_name="b0",
@@ -74,21 +79,33 @@ class EdgeConfig:
 
     @classmethod
     def for_orin_nx(cls) -> "EdgeConfig":
-        """Tighter preset for NVIDIA Jetson Orin NX (8GB / 16GB)."""
+        """Preset for NVIDIA Jetson Orin NX (8GB / 16GB).
+
+        Also defaults to ``frame_stride=1`` so vehicle / fast-motion tracking
+        keeps full temporal resolution. Memory and resolution are tightened
+        relative to the AGX preset so the model fits the smaller VRAM
+        envelope; if you saturate the GPU on a particular clip, bump
+        ``frame_stride`` to 2.
+        """
         return cls(
             backbone_type="efficientvit",
             model_name="b0",
             text_encoder_type="MobileCLIP-S0",
             text_encoder_context_length=16,
             precision="fp16",
-            frame_stride=2,
+            frame_stride=1,
             max_resolution=512,
             max_num_objects=4,
         )
 
     @classmethod
     def for_cpu(cls) -> "EdgeConfig":
-        """CPU fallback. Slow, but useful for debugging and CI."""
+        """CPU fallback. Slow, but useful for debugging and CI.
+
+        Keeps ``frame_stride=1`` so behaviour matches the GPU presets;
+        absolute throughput will be a few FPS at best -- this preset is
+        for correctness tests, not real-time tracking.
+        """
         return cls(
             backbone_type="efficientvit",
             model_name="b0",
@@ -96,7 +113,7 @@ class EdgeConfig:
             text_encoder_context_length=16,
             precision="fp32",
             device="cpu",
-            frame_stride=4,
+            frame_stride=1,
             max_resolution=384,
             max_num_objects=2,
         )
