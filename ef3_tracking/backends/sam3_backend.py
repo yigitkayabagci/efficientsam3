@@ -45,7 +45,7 @@ class Sam3VGBackend(BackendProtocol):
         return response["session_id"]
 
     def add_text_prompt(self, session_id: str, frame_idx: int, text: str) -> Dict[str, Any]:
-        return self._predictor.handle_request(
+        response = self._predictor.handle_request(
             {
                 "type": "add_prompt",
                 "session_id": session_id,
@@ -53,6 +53,7 @@ class Sam3VGBackend(BackendProtocol):
                 "text": text,
             }
         )
+        return _normalize_response(response)
 
     def add_geometric_prompt(
         self,
@@ -76,12 +77,13 @@ class Sam3VGBackend(BackendProtocol):
         if bounding_boxes is not None:
             request["bounding_boxes"] = bounding_boxes
             request["bounding_box_labels"] = bounding_box_labels
-        return self._predictor.handle_request(request)
+        return _normalize_response(self._predictor.handle_request(request))
 
     def propagate(self, session_id: str) -> Iterator[Dict[str, Any]]:
-        yield from self._predictor.handle_stream_request(
+        for resp in self._predictor.handle_stream_request(
             {"type": "propagate_in_video", "session_id": session_id}
-        )
+        ):
+            yield _normalize_response(resp)
 
     def close_session(self, session_id: str) -> None:
         try:
@@ -91,6 +93,94 @@ class Sam3VGBackend(BackendProtocol):
         except Exception:
             # Closing is best-effort; the predictor may already be torn down.
             pass
+
+
+def _normalize_response(response: Dict[str, Any]) -> Dict[str, Any]:
+    """Translate the predictor's response into the tracker's canonical shape.
+
+    ``Sam3VideoPredictorMultiGPU.handle_request`` returns the dict produced by
+    ``_postprocess_output``, which is keyed by *field name* rather than
+    ``obj_id``::
+
+        {
+          "frame_index": int,
+          "outputs": {
+            "out_obj_ids":     np.ndarray[int],
+            "out_binary_masks": np.ndarray[bool, (N, H, W)],
+            "out_probs":        np.ndarray[float, (N,)],
+            "out_boxes_xywh":   np.ndarray[float, (N, 4)],  # normalized
+            ...
+          }
+        }
+
+    The trackers want ``outputs = {obj_id: {"mask", "score", "box_xyxy"}}``,
+    so we transpose here. Missing fields stay as ``None`` instead of crashing.
+    Sessions with no detections come through as ``outputs = {}``.
+    """
+    if response is None:
+        return {"frame_index": -1, "outputs": {}}
+    raw = response.get("outputs")
+    frame_idx = response.get("frame_index", -1)
+    if raw is None:
+        return {"frame_index": frame_idx, "outputs": {}}
+
+    # Already in obj-keyed form -- pass through (used by tests).
+    if not _is_field_keyed(raw):
+        return {"frame_index": frame_idx, "outputs": raw}
+
+    import numpy as np
+
+    obj_ids = _to_numpy(raw.get("out_obj_ids"))
+    if obj_ids is None or len(obj_ids) == 0:
+        return {"frame_index": frame_idx, "outputs": {}}
+
+    masks = _to_numpy(raw.get("out_binary_masks"))
+    probs = _to_numpy(raw.get("out_probs"))
+    boxes_xywh = _to_numpy(raw.get("out_boxes_xywh"))
+
+    outputs: Dict[int, Dict[str, Any]] = {}
+    for i, raw_id in enumerate(obj_ids):
+        oid = int(raw_id)
+        entry: Dict[str, Any] = {}
+        if masks is not None and i < len(masks):
+            entry["mask"] = masks[i].astype(bool, copy=False)
+        if probs is not None and i < len(probs):
+            entry["score"] = float(probs[i])
+        if boxes_xywh is not None and i < len(boxes_xywh):
+            x, y, w, h = (float(v) for v in boxes_xywh[i])
+            # The predictor reports normalized xywh; convert to absolute xyxy
+            # using the mask's spatial dimensions (so it works regardless of
+            # original video resolution).
+            if "mask" in entry and entry["mask"].ndim == 2:
+                H, W = entry["mask"].shape
+                entry["box_xyxy"] = (
+                    int(round(x * W)),
+                    int(round(y * H)),
+                    int(round((x + w) * W)),
+                    int(round((y + h) * H)),
+                )
+        outputs[oid] = entry
+    return {"frame_index": frame_idx, "outputs": outputs}
+
+
+_FIELD_KEYS = ("out_obj_ids", "out_binary_masks", "out_probs", "out_boxes_xywh")
+
+
+def _is_field_keyed(outputs: Any) -> bool:
+    if not isinstance(outputs, dict) or not outputs:
+        return False
+    keys = set(outputs.keys())
+    return any(k in keys for k in _FIELD_KEYS)
+
+
+def _to_numpy(x: Any):
+    if x is None:
+        return None
+    if hasattr(x, "detach"):  # torch.Tensor
+        return x.detach().cpu().numpy()
+    import numpy as np
+
+    return np.asarray(x)
 
 
 def build_vg_backend(config: EdgeConfig) -> Sam3VGBackend:

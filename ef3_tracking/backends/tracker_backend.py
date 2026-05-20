@@ -38,9 +38,9 @@ class Sam3TrackerBackend(BackendProtocol):
     def __init__(self, predictor: Any) -> None:
         self._predictor = predictor
         self._sessions: Dict[str, dict] = {}
-        self._frame_strides: Dict[str, int] = {}
-        self._max_objects: Dict[str, int] = {}
         self._sources: Dict[str, str] = {}
+        # First frame_idx that received a prompt -- the propagation anchor.
+        self._seed_frames: Dict[str, int] = {}
 
     @property
     def predictor(self) -> Any:
@@ -109,32 +109,70 @@ class Sam3TrackerBackend(BackendProtocol):
                 clear_old_points=True,
             )
         )
+        # Remember the earliest seed frame so propagate() can anchor on it.
+        existing = self._seed_frames.get(session_id)
+        self._seed_frames[session_id] = (
+            int(frame_idx) if existing is None else min(existing, int(frame_idx))
+        )
         outputs = self._format_outputs(obj_ids, video_res_masks)
         return {"frame_index": int(frame_idx_out), "outputs": outputs}
 
     def propagate(self, session_id: str) -> Iterator[Dict[str, Any]]:
-        state = self._get_session(session_id)
-        num_frames = state["num_frames"]
+        """Propagate forward from the seed, then reverse back to frame 0.
 
-        # Run forward then reverse, like the VG predictor.
-        for reverse in (False, True):
+        ``Sam3TrackerPredictor.propagate_in_video`` is inclusive of its
+        ``start_frame_idx``, so we emit:
+
+            * forward:  [seed, seed+1, ..., num_frames-1]   (seed included)
+            * reverse:  [seed-1, seed-2, ..., 0]            (seed skipped)
+
+        which yields every frame exactly once and matches the demo notebook's
+        ``propagate_preflight=True`` semantics on the first call.
+        """
+        state = self._get_session(session_id)
+        num_frames = int(state["num_frames"])
+        seed = self._seed_frames.get(session_id, 0)
+
+        # Forward pass: [seed, num_frames - 1].
+        for frame_idx, obj_ids, _lr, video_res_masks, _scores in self._predictor.propagate_in_video(
+            inference_state=state,
+            start_frame_idx=seed,
+            max_frame_num_to_track=num_frames,
+            reverse=False,
+            propagate_preflight=True,
+        ):
+            yield {
+                "frame_index": int(frame_idx),
+                "outputs": self._format_outputs(obj_ids, video_res_masks),
+            }
+
+        # Reverse pass only if we didn't already cover the start: [seed-1, ..., 0].
+        if seed > 0:
             for frame_idx, obj_ids, _lr, video_res_masks, _scores in self._predictor.propagate_in_video(
                 inference_state=state,
-                start_frame_idx=None,
-                max_frame_num_to_track=num_frames,
-                reverse=reverse,
+                start_frame_idx=seed - 1,
+                max_frame_num_to_track=seed,
+                reverse=True,
+                propagate_preflight=False,  # already consolidated in forward pass
             ):
-                outputs = self._format_outputs(obj_ids, video_res_masks)
-                yield {"frame_index": int(frame_idx), "outputs": outputs}
+                yield {
+                    "frame_index": int(frame_idx),
+                    "outputs": self._format_outputs(obj_ids, video_res_masks),
+                }
 
     def close_session(self, session_id: str) -> None:
         state = self._sessions.pop(session_id, None)
         self._sources.pop(session_id, None)
+        self._seed_frames.pop(session_id, None)
         if state is not None:
-            try:
-                self._predictor.reset_state(state)
-            except Exception:
-                pass
+            # Sam3TrackerPredictor has no reset_state; clearing points is the
+            # closest equivalent and is safe to skip on errors.
+            clearer = getattr(self._predictor, "clear_all_points_in_video", None)
+            if clearer is not None:
+                try:
+                    clearer(state)
+                except Exception:
+                    pass
             del state
 
     def _get_session(self, session_id: str) -> dict:
