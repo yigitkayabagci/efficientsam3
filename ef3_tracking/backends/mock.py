@@ -149,6 +149,20 @@ class MockBackend(BackendProtocol):
         return session
 
 
+class MockTrackerBackend(MockBackend):
+    """Mock counterpart of ``Sam3TrackerBackend`` -- text prompts are rejected.
+
+    Useful for tests that need to verify ``ManualTracker`` works with a
+    text-encoder-free backend without depending on the real SAM3 stack.
+    """
+
+    def add_text_prompt(self, session_id: str, frame_idx: int, text: str):
+        raise NotImplementedError(
+            "MockTrackerBackend has no text encoder. Use MockBackend if you "
+            "need a fake text-capable backend."
+        )
+
+
 def _circle_mask(height: int, width: int, cx: int, cy: int, r: int) -> np.ndarray:
     ys, xs = np.ogrid[:height, :width]
     mask = (xs - cx) ** 2 + (ys - cy) ** 2 <= r * r

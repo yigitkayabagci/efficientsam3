@@ -93,7 +93,7 @@ def test_build_backend_mock_returns_mock(tmp_path):
     import numpy as np
     from PIL import Image
 
-    from ef3_tracking.backends.mock import MockBackend
+    from ef3_tracking.backends.mock import MockBackend, MockTrackerBackend
     from ef3_tracking.cli._common import build_backend
     from ef3_tracking.video_io import VideoReader
 
@@ -106,10 +106,29 @@ def test_build_backend_mock_returns_mock(tmp_path):
     add_edge_config_args(parser)
     args = parser.parse_args(["--backend", "mock"])
     reader = VideoReader(frame_dir)
-    backend = build_backend(args, reader=reader)
-    assert isinstance(backend, MockBackend)
-    assert backend.width == reader.width
-    assert backend.height == reader.height
+
+    # text mode -> MockBackend (with text encoder)
+    text_backend = build_backend(args, reader=reader, mode="text")
+    assert isinstance(text_backend, MockBackend)
+    assert not isinstance(text_backend, MockTrackerBackend)
+    assert text_backend.width == reader.width
+
+    # manual mode -> MockTrackerBackend (no text encoder)
+    manual_backend = build_backend(args, reader=reader, mode="manual")
+    assert isinstance(manual_backend, MockTrackerBackend)
+    assert manual_backend.height == reader.height
+
+
+def test_build_backend_rejects_unknown_mode(tmp_path):
+    import argparse
+
+    from ef3_tracking.cli._common import build_backend
+
+    parser = argparse.ArgumentParser()
+    add_edge_config_args(parser)
+    args = parser.parse_args(["--backend", "mock"])
+    with pytest.raises(ValueError):
+        build_backend(args, mode="bogus")
 
 
 def test_edge_config_from_args_overrides():

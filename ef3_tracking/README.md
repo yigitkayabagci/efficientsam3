@@ -1,16 +1,18 @@
 # ef3_tracking -- EfficientSAM3 video tracking on edge devices
 
-A small, modular wrapper around the EfficientSAM3 video predictor that targets
-edge GPUs (NVIDIA Jetson Orin AGX / Orin NX) but also runs fine on a desktop
-CUDA box or CPU.
+A small, modular wrapper around EfficientSAM3 that targets edge GPUs (NVIDIA
+Jetson Orin AGX / Orin NX) but also runs fine on a desktop CUDA box or CPU.
 
-It exposes **two completely separate tracking modes**, both built on top of the
-same `Sam3VideoPredictorMultiGPU` already shipped in this repo:
+It exposes **two genuinely separate pipelines**, each with its own real
+backend so the parameter count actually differs:
 
-| Mode              | Class           | Seed prompt                | When to use |
-| ----------------- | --------------- | --------------------------- | ----------- |
-| Manual selection  | `ManualTracker` | Box and/or clicks on frame 0 | The user knows exactly which object to track and points at it. No language model is touched, so this is the lightest path on the edge. |
-| Text grounding    | `TextTracker`   | Natural-language string     | "Track the red car." The ViT-based text encoder (MobileCLIP student by default) grounds the prompt on the seed frame; the predictor propagates each grounded instance through the video. |
+| Pipeline | Tracker class | Backend class | Backbone(s) loaded | Use when |
+|----------|---------------|---------------|---------------------|----------|
+| **Manual (SAM2-style)** | `ManualTracker` | `Sam3TrackerBackend` | Vision backbone + tracker memory + SAM mask decoder. **No text encoder, no detector transformer.** | The user picks the object with clicks/boxes on frame 0. Lightest path on Orin. |
+| **Text grounding (VG)** | `TextTracker`   | `Sam3VGBackend`      | Vision backbone + MobileCLIP-S0 text encoder + detector transformer + segmentation head + tracker memory. | "Track the red car." Natural-language grounding then propagation. |
+
+So if you only need SAM2-style manual tracking, the MobileCLIP text encoder
+(~13M params) and the detector transformer (~tens of MB) are never loaded.
 
 Both modes share the same:
 
@@ -63,10 +65,10 @@ Or from Python:
 
 ```python
 from ef3_tracking import EdgeConfig, TextTracker, TrackingPipeline, VideoReader, VideoWriter
-from ef3_tracking.backends import build_edge_backend
+from ef3_tracking.backends import build_vg_backend
 
 cfg = EdgeConfig.for_orin_agx()
-backend = build_edge_backend(cfg)
+backend = build_vg_backend(cfg)   # loads MobileCLIP-S0 text encoder + detector
 
 reader = VideoReader("sample.mp4")
 writer = VideoWriter("tracked.mp4", width=reader.width, height=reader.height, fps=reader.metadata.fps)
@@ -104,11 +106,11 @@ Python equivalent:
 
 ```python
 from ef3_tracking import EdgeConfig, ManualTracker, TrackingPipeline, VideoReader, VideoWriter
-from ef3_tracking.backends import build_edge_backend
+from ef3_tracking.backends import build_tracker_backend     # no text encoder
 from ef3_tracking.manual_tracker import make_box_selection
 
 cfg = EdgeConfig.for_orin_agx()
-backend = build_edge_backend(cfg)
+backend = build_tracker_backend(cfg)   # SAM2-style; text encoder freed after load
 
 reader = VideoReader("sample.mp4")
 writer = VideoWriter("tracked.mp4", width=reader.width, height=reader.height, fps=reader.metadata.fps)
@@ -133,8 +135,9 @@ ef3_tracking/
 ├── text_tracker.py      TextTracker
 ├── pipeline.py          TrackingPipeline
 ├── backends/
-│   ├── mock.py          MockBackend (used by tests & demo)
-│   └── sam3_backend.py  Real backend; lazily imports the SAM3 stack
+│   ├── mock.py            MockBackend + MockTrackerBackend (tests / demo)
+│   ├── sam3_backend.py    Sam3VGBackend   - text-capable VG pipeline
+│   └── tracker_backend.py Sam3TrackerBackend - SAM2-style, no text encoder
 ├── cli/
 │   ├── track_manual.py  python -m ef3_tracking.cli.track_manual ...
 │   └── track_text.py    python -m ef3_tracking.cli.track_text ...

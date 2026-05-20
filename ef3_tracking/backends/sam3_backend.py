@@ -1,9 +1,15 @@
-"""Real SAM3 / EfficientSAM3 backend for the trackers.
+"""Text-capable (visual-grounding) backend for EfficientSAM3.
 
-This module is the only place that imports the SAM3 stack -- everything else
-in ``ef3_tracking`` works against the ``BackendProtocol``. Importing the SAM3
-package happens lazily inside ``build()`` so users on edge devices without the
-full dependency set can still use the package's testing layer.
+Wraps ``Sam3VideoPredictorMultiGPU`` -- the full pipeline including the
+ViT-based text encoder, the detector transformer, and the segmentation head.
+Use this when you want text-prompt tracking; for click/box-only tracking pick
+the lighter ``Sam3TrackerBackend`` in ``tracker_backend.py`` which leaves the
+text encoder unloaded.
+
+This module is the only place that imports the heavy SAM3 stack -- everything
+else in ``ef3_tracking`` works against the ``BackendProtocol``. The SAM3
+import happens lazily inside ``build_vg_backend`` so users on edge devices
+without the full dependency set can still use the package's testing layer.
 
 Edge-device knobs honored from ``EdgeConfig``:
 
@@ -22,8 +28,8 @@ from ..config import EdgeConfig
 from ..tracker import BackendProtocol
 
 
-class Sam3EdgeBackend(BackendProtocol):
-    """Thin adapter that forwards to ``Sam3VideoPredictorMultiGPU``."""
+class Sam3VGBackend(BackendProtocol):
+    """Thin adapter that forwards to ``Sam3VideoPredictorMultiGPU`` (text-capable)."""
 
     def __init__(self, predictor: Any) -> None:
         self._predictor = predictor
@@ -87,8 +93,8 @@ class Sam3EdgeBackend(BackendProtocol):
             pass
 
 
-def build_edge_backend(config: EdgeConfig) -> Sam3EdgeBackend:
-    """Construct a real SAM3 video predictor configured for an edge device.
+def build_vg_backend(config: EdgeConfig) -> Sam3VGBackend:
+    """Construct a real SAM3 visual-grounding (text-capable) predictor.
 
     Heavy imports happen inside this function so ``ef3_tracking`` can be used
     on machines without the full SAM3 environment.
@@ -123,7 +129,13 @@ def build_edge_backend(config: EdgeConfig) -> Sam3EdgeBackend:
     predictor_kwargs.update(config.extra_model_kwargs)
 
     predictor = build_efficientsam3_video_predictor(**predictor_kwargs)
-    return Sam3EdgeBackend(predictor)
+    return Sam3VGBackend(predictor)
+
+
+# Backwards-compatible aliases ------------------------------------------------
+# The original public API used "EdgeBackend" before we split text/manual paths.
+Sam3EdgeBackend = Sam3VGBackend
+build_edge_backend = build_vg_backend
 
 
 def _apply_precision_flags(precision: str) -> None:

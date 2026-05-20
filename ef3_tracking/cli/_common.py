@@ -105,21 +105,43 @@ def edge_config_from_args(args: argparse.Namespace) -> EdgeConfig:
     return cfg
 
 
-def build_backend(args: argparse.Namespace, reader=None) -> BackendProtocol:
-    """Build either the real SAM3 backend or the offline mock.
+def build_backend(
+    args: argparse.Namespace,
+    reader=None,
+    *,
+    mode: str = "text",
+) -> BackendProtocol:
+    """Build the right backend for the given CLI args + tracking mode.
 
-    ``reader`` (a :class:`VideoReader`) is used by the mock to size its
-    synthetic masks to match the input video; the real backend ignores it.
+    Parameters
+    ----------
+    args : argparse.Namespace
+        CLI args (must include ``backend`` from ``add_edge_config_args``).
+    reader : VideoReader, optional
+        Used by the mock backend to size synthetic masks; ignored by real
+        backends.
+    mode : {"text", "manual"}
+        ``"text"``   -> ``Sam3VGBackend``      (full VG model with text encoder)
+        ``"manual"`` -> ``Sam3TrackerBackend`` (SAM2-style, no text encoder)
     """
+    if mode not in ("text", "manual"):
+        raise ValueError(f"mode must be 'text' or 'manual', got {mode!r}")
+
     if args.backend == "mock":
-        from ..backends.mock import MockBackend
+        from ..backends.mock import MockBackend, MockTrackerBackend
 
         width = reader.width if reader is not None else 320
         height = reader.height if reader is not None else 240
         num_frames = reader.metadata.num_frames if reader is not None else 30
-        return MockBackend(num_frames=num_frames, width=width, height=height)
-
-    from ..backends import build_edge_backend
+        cls = MockTrackerBackend if mode == "manual" else MockBackend
+        return cls(num_frames=num_frames, width=width, height=height)
 
     cfg = edge_config_from_args(args)
-    return build_edge_backend(cfg)
+    if mode == "manual":
+        from ..backends import build_tracker_backend
+
+        return build_tracker_backend(cfg)
+
+    from ..backends import build_vg_backend
+
+    return build_vg_backend(cfg)

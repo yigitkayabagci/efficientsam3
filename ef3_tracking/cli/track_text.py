@@ -77,7 +77,7 @@ def main(argv: List[str] | None = None) -> int:
 
     reader = VideoReader(args.video, frame_stride=config.frame_stride)
 
-    backend = build_backend(args, reader=reader)
+    backend = build_backend(args, reader=reader, mode="text")
     tracker = TextTracker(backend)
 
     writer = None
@@ -91,6 +91,7 @@ def main(argv: List[str] | None = None) -> int:
 
     pipeline = TrackingPipeline(tracker, reader, writer, alpha=args.alpha)
 
+    print(f"[text] backend: SAM3 visual grounding (text encoder: {config.text_encoder_type})")
     with pipeline.session():
         seed_dets = pipeline.seed_with_text(args.prompt, frame_idx=args.seed_frame)
         print(f"seed detections for '{args.prompt}': {len(seed_dets)}")

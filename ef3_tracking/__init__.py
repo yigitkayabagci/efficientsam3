@@ -1,12 +1,15 @@
 """EfficientSAM3 edge tracking package.
 
 Tracks objects across a video on edge devices such as NVIDIA Jetson Orin AGX,
-exposing two cleanly separated modes:
+exposing two cleanly separated *pipelines*:
 
-    * ``ManualTracker`` -- the user selects the object on frame 0 by clicking
-      points and/or drawing a bounding box.
-    * ``TextTracker``   -- the user passes a natural-language prompt and the
-      ViT-based text encoder grounds it on every frame.
+    * **Manual pipeline** (``ManualTracker`` + ``Sam3TrackerBackend``) --
+      SAM2-style click/box-only tracking. NO text encoder, NO detector
+      transformer; the lightest possible config on the edge.
+    * **Text pipeline** (``TextTracker`` + ``Sam3VGBackend``) -- user passes a
+      natural-language prompt; the ViT-based MobileCLIP text encoder grounds
+      it on the seed frame and propagates each grounded instance through the
+      video.
 
 The package is intentionally split into small modules with no cross-imports of
 the heavy ML stack at top level, so unit tests can run with mocked backends.

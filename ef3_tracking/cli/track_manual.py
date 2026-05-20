@@ -1,5 +1,8 @@
 """Run manual-selection tracking from the command line.
 
+Uses the SAM2-style ``Sam3TrackerBackend`` -- no text encoder, no detector
+transformer. Lightest pipeline for click/box-only tracking on Orin AGX.
+
 Two ways to specify the selection:
 
     1. ``--box x1,y1,x2,y2`` -- pixel coords in the seed frame.
@@ -113,7 +116,7 @@ def main(argv: List[str] | None = None) -> int:
         obj_id=args.obj_id,
     )
 
-    backend = build_backend(args, reader=reader)
+    backend = build_backend(args, reader=reader, mode="manual")
     tracker = ManualTracker(backend, label=f"obj{args.obj_id}")
 
     writer = None
@@ -122,6 +125,7 @@ def main(argv: List[str] | None = None) -> int:
 
     pipeline = TrackingPipeline(tracker, reader, writer, alpha=args.alpha)
 
+    print("[manual] backend: SAM2-style tracker (no text encoder)")
     with pipeline.session():
         seed_dets = pipeline.seed_with_selections([selection], frame_idx=args.seed_frame)
         print(f"seed detections: {len(seed_dets)}")
