@@ -84,8 +84,38 @@ print(f"tracked {result.num_objects()} object(s) across {result.num_frames()} fr
 
 ## Quick start -- manual selection
 
+**On a monitor-attached Orin (the common case):** run without ``--box`` and
+without ``--point`` -- a GUI window opens on the seed frame; drag a box
+with the mouse (or left-click for positive points, right-click for
+negative), press Enter to start tracking. Add ``--show`` to watch the
+mask propagate live in a second window.
+
 ```bash
-# Bounding box on the seed frame (pixel coords)
+python -m ef3_tracking.cli.track_manual \
+    --video sample.mp4 \
+    --output tracked.mp4 \
+    --show \
+    --preset orin-agx
+```
+
+Mouse + key bindings inside the GUI:
+
+| Action            | Effect                                           |
+| ----------------- | ------------------------------------------------ |
+| Left-click + drag | Draw a bounding box                              |
+| Left-click        | Positive point (inside the object)               |
+| Right-click       | Negative point (background)                      |
+| `r`               | Reset the current selection                      |
+| `b`               | Clear just the box (keep points)                 |
+| `u`               | Undo the last point                              |
+| `n`               | Commit current object, start a new one           |
+| `Enter` / `Space` | Confirm + start tracking                         |
+| `q` / `Esc`       | Cancel                                           |
+
+**Headless / scripted use:** pass the prompt on the command line:
+
+```bash
+# Bounding box (pixel coords)
 python -m ef3_tracking.cli.track_manual \
     --video sample.mp4 \
     --output tracked.mp4 \

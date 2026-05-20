@@ -36,11 +36,13 @@ class TrackingPipeline:
         writer: Optional[VideoWriter] = None,
         *,
         alpha: float = 0.5,
+        live_window: Optional[str] = None,
     ) -> None:
         self._tracker = tracker
         self._reader = reader
         self._writer = writer
         self._alpha = alpha
+        self._live_window = live_window
         self._seeded = False
         self._seed_detections: List[TrackedObject] = []
 
@@ -115,16 +117,40 @@ class TrackingPipeline:
             result.add(fidx, objs)
             per_frame_objects[fidx] = objs
 
-        if self._writer is not None:
-            self._write_video(per_frame_objects)
+        if self._writer is not None or self._live_window is not None:
+            self._render_loop(per_frame_objects)
         return result
 
-    def _write_video(self, per_frame_objects) -> None:
+    def _render_loop(self, per_frame_objects) -> None:
+        """Iterate frames once, annotating, then writing and/or showing."""
+        live = self._live_window
+        if live is not None:
+            try:
+                import cv2  # noqa: F401  (eager check)
+            except ImportError:
+                print("WARNING: --show requested but cv2 not importable; disabling live view")
+                live = None
         for fidx, frame in self._reader:
             objs = per_frame_objects.get(fidx, [])
             annotated = annotate_frame(frame, objs, alpha=self._alpha)
-            self._writer.write_frame(annotated, frame_index=fidx)
-        self._writer.close()
+            if self._writer is not None:
+                self._writer.write_frame(annotated, frame_index=fidx)
+            if live is not None:
+                import cv2
+
+                cv2.imshow(live, cv2.cvtColor(annotated, cv2.COLOR_RGB2BGR))
+                key = cv2.waitKey(1) & 0xFF
+                if key in (27, ord("q")):  # Esc / q -> break early
+                    break
+        if self._writer is not None:
+            self._writer.close()
+        if live is not None:
+            try:
+                import cv2
+
+                cv2.destroyWindow(live)
+            except Exception:
+                pass
 
 
 def annotate_only(

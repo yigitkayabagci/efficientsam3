@@ -52,6 +52,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mask overlay transparency (default: 0.5).",
     )
     parser.add_argument(
+        "--show",
+        action="store_true",
+        help="Display annotated frames live as they propagate (requires opencv-python, not -headless).",
+    )
+    parser.add_argument(
         "--no-write",
         action="store_true",
         help="Skip writing the annotated video and just print per-frame summaries.",
@@ -89,7 +94,13 @@ def main(argv: List[str] | None = None) -> int:
             fps=reader.metadata.fps,
         )
 
-    pipeline = TrackingPipeline(tracker, reader, writer, alpha=args.alpha)
+    pipeline = TrackingPipeline(
+        tracker,
+        reader,
+        writer,
+        alpha=args.alpha,
+        live_window="ef3_track" if args.show else None,
+    )
 
     print(f"[text] backend: SAM3 visual grounding (text encoder: {config.text_encoder_type})")
     with pipeline.session():

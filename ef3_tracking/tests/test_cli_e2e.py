@@ -119,7 +119,13 @@ def test_cli_manual_writes_per_frame_pngs(tmp_path: Path):
     assert len(pngs) == 8
 
 
-def test_cli_manual_requires_a_seed_or_box(tmp_path: Path, capsys):
+def test_cli_manual_no_args_falls_back_to_interactive_and_fails_gracefully_headless(
+    tmp_path: Path, capsys
+):
+    """With no --box and no --point, the CLI tries to open the interactive
+    window. On a headless build (no display) it must exit with a clear
+    error instead of crashing.
+    """
     src = tmp_path / "src.mp4"
     out = tmp_path / "tracked.mp4"
     _make_sample_mp4(src, num_frames=4)
@@ -131,7 +137,9 @@ def test_cli_manual_requires_a_seed_or_box(tmp_path: Path, capsys):
     ])
     assert exit_code == 2
     captured = capsys.readouterr()
-    assert "positive" in captured.err.lower() or "box" in captured.err.lower()
+    # The error message should mention either the missing GUI or how to bypass it.
+    err_lower = captured.err.lower()
+    assert "gui" in err_lower or "headless" in err_lower or "display" in err_lower or "box" in err_lower
 
 
 def test_cli_text_requires_prompt(tmp_path: Path):

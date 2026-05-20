@@ -3,19 +3,23 @@
 Uses the SAM2-style ``Sam3TrackerBackend`` -- no text encoder, no detector
 transformer. Lightest pipeline for click/box-only tracking on Orin AGX.
 
-Two ways to specify the selection:
+Three ways to specify the selection:
 
-    1. ``--box x1,y1,x2,y2`` -- pixel coords in the seed frame.
-    2. ``--point x,y[,label]`` (repeatable) -- positive/negative clicks.
+    1. **Interactive** (default when no ``--box``/``--point`` given): opens a
+       window on the seed frame so you can drag a box / click points with the
+       mouse. Requires opencv-python (not the -headless build).
+    2. ``--box x1,y1,x2,y2`` -- pixel coords in the seed frame.
+    3. ``--point x,y[,label]`` (repeatable) -- positive/negative clicks.
 
-You can mix them. At least one positive point or a box is required.
+You can mix #2 and #3. ``--interactive`` forces interactive mode even when
+flags are supplied (the flags pre-populate the window).
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-from typing import List
+from typing import List, Optional
 
 from ._common import add_edge_config_args, build_backend, edge_config_from_args
 from ..manual_tracker import ManualTracker
@@ -70,6 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Point on the seed frame as 'x,y' or 'x,y,label' (label=1 positive, 0 negative). Repeatable.",
     )
     parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Open a GUI window on the seed frame for mouse-driven selection. "
+             "Auto-enabled when no --box and no --point is provided.",
+    )
+    parser.add_argument(
         "--seed-frame",
         type=int,
         default=0,
@@ -79,13 +89,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--obj-id",
         type=int,
         default=0,
-        help="Object id assigned to this selection (default: 0).",
+        help="Object id assigned to this selection (default: 0; ignored in interactive mode).",
     )
     parser.add_argument(
         "--alpha",
         type=float,
         default=0.5,
         help="Mask overlay transparency (default: 0.5).",
+    )
+    parser.add_argument(
+        "--show",
+        action="store_true",
+        help="Display annotated frames live as they propagate (requires opencv-python, not -headless).",
     )
     parser.add_argument(
         "--no-write",
@@ -96,39 +111,80 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _interactive_select(
+    reader: VideoReader,
+    args: argparse.Namespace,
+) -> Optional[List[ManualSelection]]:
+    """Open the seed frame and let the user draw on it. Returns selections."""
+    from ..interactive import InteractiveSelector
+
+    frame = reader.read_frame(args.seed_frame)
+    selector = InteractiveSelector(initial_obj_id=args.obj_id)
+
+    # Pre-populate from CLI flags (so --box plus interactive works).
+    if args.box is not None:
+        selector.feed_event(InteractiveSelector.EVENT_LBUTTONDOWN, int(args.box.x1), int(args.box.y1))
+        selector.feed_event(InteractiveSelector.EVENT_LBUTTONUP, int(args.box.x2), int(args.box.y2))
+    for p in args.point:
+        if p.label == 1:
+            selector.feed_event(InteractiveSelector.EVENT_LBUTTONDOWN, int(p.x), int(p.y))
+            selector.feed_event(InteractiveSelector.EVENT_LBUTTONUP, int(p.x), int(p.y))
+        else:
+            selector.feed_event(InteractiveSelector.EVENT_RBUTTONDOWN, int(p.x), int(p.y))
+
+    try:
+        selections = selector.select(frame)
+    except RuntimeError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return None
+    return selections
+
+
 def main(argv: List[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    if args.box is None and not any(p.label == 1 for p in args.point):
-        print(
-            "ERROR: provide --box and/or at least one positive --point.",
-            file=sys.stderr,
-        )
-        return 2
-
     config = edge_config_from_args(args)
-
     reader = VideoReader(args.video, frame_stride=config.frame_stride)
 
-    selection = ManualSelection(
-        points=list(args.point),
-        box=args.box,
-        obj_id=args.obj_id,
-    )
+    has_cli_selection = args.box is not None or any(p.label == 1 for p in args.point)
+    use_interactive = args.interactive or not has_cli_selection
+
+    if use_interactive:
+        print(f"[manual] interactive mode -- drag a box on the seed frame, then press Enter")
+        selections = _interactive_select(reader, args)
+        if selections is None:
+            return 2
+        if not selections:
+            print("ERROR: no selection made (interactive cancelled).", file=sys.stderr)
+            return 2
+    else:
+        selections = [
+            ManualSelection(
+                points=list(args.point),
+                box=args.box,
+                obj_id=args.obj_id,
+            )
+        ]
 
     backend = build_backend(args, reader=reader, mode="manual")
-    tracker = ManualTracker(backend, label=f"obj{args.obj_id}")
+    tracker = ManualTracker(backend, label=f"obj{selections[0].obj_id}")
 
     writer = None
     if not args.no_write:
         writer = VideoWriter(args.output, width=reader.width, height=reader.height, fps=reader.metadata.fps)
 
-    pipeline = TrackingPipeline(tracker, reader, writer, alpha=args.alpha)
+    pipeline = TrackingPipeline(
+        tracker,
+        reader,
+        writer,
+        alpha=args.alpha,
+        live_window="ef3_track" if args.show else None,
+    )
 
     print("[manual] backend: SAM2-style tracker (no text encoder)")
     with pipeline.session():
-        seed_dets = pipeline.seed_with_selections([selection], frame_idx=args.seed_frame)
-        print(f"seed detections: {len(seed_dets)}")
+        seed_dets = pipeline.seed_with_selections(selections, frame_idx=args.seed_frame)
+        print(f"seed detections: {len(seed_dets)} ({len(selections)} selection(s))")
         result = pipeline.run()
 
     print(f"tracked {result.num_objects()} object(s) across {result.num_frames()} frame(s)")
