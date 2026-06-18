@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import os
+import re
 from threading import Thread
 
 import numpy as np
@@ -19,6 +20,10 @@ def _load_img_as_tensor(img_path, image_size):
     img_np = np.array(img_pil.convert("RGB").resize((image_size, image_size)))
     if img_np.dtype == np.uint8:  # np.uint8 is expected for JPEG images
         img_np = img_np / 255.0
+    elif img_np.dtype == np.uint16:  # 16-bit TIFF frames -> normalize to [0, 1]
+        img_np = img_np / 65535.0
+    elif np.issubdtype(img_np.dtype, np.floating):  # float TIFF, assume [0, 1]
+        img_np = img_np.astype(np.float64)
     else:
         raise RuntimeError(f"Unknown image dtype: {img_np.dtype} on {img_path}")
     img = torch.from_numpy(img_np).permute(2, 0, 1)
@@ -172,9 +177,25 @@ def load_video_frames_from_jpg_images(
     frame_names = [
         p
         for p in os.listdir(jpg_folder)
-        if os.path.splitext(p)[-1] in [".jpg", ".jpeg", ".JPG", ".JPEG"]
+        if os.path.splitext(p)[-1].lower()
+        in [".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp"]
     ]
-    frame_names.sort(key=lambda p: int(os.path.splitext(p)[0]))
+
+    def _frame_sort_key(p):
+        # Sort by the frame number in the filename. Pure-numeric stems
+        # ("00000") sort by value; prefixed stems ("frame_000123") sort by
+        # their trailing number so any prefix / zero-padding orders naturally.
+        stem = os.path.splitext(p)[0]
+        try:
+            return (0, int(stem), "")
+        except ValueError:
+            pass
+        m = re.search(r"(\d+)(?!.*\d)", stem)
+        if m is not None:
+            return (0, int(m.group(1)), stem)
+        return (1, 0, stem)
+
+    frame_names.sort(key=_frame_sort_key)
     num_frames = len(frame_names)
     if num_frames == 0:
         raise RuntimeError(f"no images found in {jpg_folder}")
