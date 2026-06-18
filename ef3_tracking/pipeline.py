@@ -13,6 +13,7 @@ differs.
 
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 from typing import Iterator, List, Optional
 
@@ -113,7 +114,14 @@ class TrackingPipeline:
         )
 
         per_frame_objects = {}
+        # Time each propagated frame so callers can report / chart throughput.
+        # ``perf_counter`` is monotonic and high-resolution; the first interval
+        # is measured from just before propagation starts.
+        prev = time.perf_counter()
         for fidx, objs in self._tracker.propagate():
+            now = time.perf_counter()
+            result.frame_times.append(now - prev)
+            prev = now
             result.add(fidx, objs)
             per_frame_objects[fidx] = objs
 

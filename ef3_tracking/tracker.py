@@ -45,9 +45,34 @@ class TrackingResult:
     width: int = 0
     height: int = 0
     fps: float = 30.0
+    # Per-frame processing durations (seconds), in propagation order. Populated
+    # by ``TrackingPipeline.run``; used to compute throughput / FPS charts.
+    frame_times: List[float] = field(default_factory=list)
 
     def add(self, frame_idx: int, objects: List[TrackedObject]) -> None:
         self.frames[frame_idx] = objects
+
+    def fps_series(self) -> List[float]:
+        """Instantaneous FPS per propagated frame (1 / frame_time)."""
+        from .fps import fps_series_from_times
+
+        return fps_series_from_times(self.frame_times)
+
+    def fps_stats(self, *, warmup: int = 4, outlier_ratio: float = 1.5):
+        """Return :class:`ef3_tracking.fps.FpsStats` for this run.
+
+        See :func:`ef3_tracking.fps.compute_fps_stats` for the meaning of
+        ``warmup`` / ``outlier_ratio``.
+        """
+        from .fps import compute_fps_stats
+
+        return compute_fps_stats(
+            self.frame_times, warmup=warmup, outlier_ratio=outlier_ratio
+        )
+
+    def average_fps(self, *, warmup: int = 4, outlier_ratio: float = 1.5) -> float:
+        """Steady-state average FPS (warm-up outliers excluded)."""
+        return self.fps_stats(warmup=warmup, outlier_ratio=outlier_ratio).average_fps
 
     def num_objects(self) -> int:
         ids: set[int] = set()

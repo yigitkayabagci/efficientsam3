@@ -1,7 +1,10 @@
 """Video I/O helpers.
 
-`VideoReader` accepts either an MP4 file or a directory of JPEG frames, so the
-trackers work with both formats the SAM3 example notebooks use.
+`VideoReader` accepts either an MP4 file or a directory of image frames, so the
+trackers work with both formats the SAM3 example notebooks use. Frame
+directories may hold JPEG, PNG or TIFF images -- e.g. ``frame_000000.tiff``,
+``frame_000001.tiff`` ... -- and are read in natural numeric order regardless
+of the filename prefix.
 
 `VideoWriter` overlays masks/boxes onto frames as they arrive and writes either
 an MP4 or a directory of PNGs.
@@ -10,6 +13,7 @@ an MP4 or a directory of PNGs.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
@@ -18,7 +22,10 @@ import numpy as np
 
 
 _VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv"}
-_IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp"}
+
+# Trailing run of digits in a filename stem, e.g. "frame_000123" -> "000123".
+_FRAME_NUM_RE = re.compile(r"(\d+)(?!.*\d)")
 
 
 @dataclass
@@ -50,7 +57,8 @@ class VideoReader:
             self._frame_paths = self._collect_frame_paths(self.path)
             if not self._frame_paths:
                 raise FileNotFoundError(
-                    f"no JPEG/PNG frames in {self.path}"
+                    "no image frames (jpg/png/tiff/bmp) in "
+                    f"{self.path}"
                 )
             self._metadata = self._read_dir_metadata()
         else:
@@ -69,10 +77,18 @@ class VideoReader:
 
         def sort_key(p: Path):
             stem = p.stem
+            # Pure-numeric stems ("0", "000123") sort by value.
             try:
-                return (0, int(stem))
+                return (0, int(stem), "")
             except ValueError:
-                return (1, stem)
+                pass
+            # Prefixed stems ("frame_000123") sort by the trailing number, so
+            # frame_000009 comes before frame_000010 regardless of padding.
+            m = _FRAME_NUM_RE.search(stem)
+            if m is not None:
+                return (0, int(m.group(1)), stem)
+            # No digits at all -> fall back to lexical order, after the numbered ones.
+            return (1, 0, stem)
 
         return sorted(files, key=sort_key)
 

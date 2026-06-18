@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from ..config import EdgeConfig
-from ..tracker import BackendProtocol
+from ..tracker import BackendProtocol, TrackingResult
 
 
 def add_edge_config_args(parser: argparse.ArgumentParser) -> None:
@@ -145,3 +145,78 @@ def build_backend(
     from ..backends import build_vg_backend
 
     return build_vg_backend(cfg)
+
+
+def add_fps_args(parser: argparse.ArgumentParser) -> None:
+    """Add throughput-reporting + output-fps flags to ``parser``."""
+    group = parser.add_argument_group("fps / output")
+    group.add_argument(
+        "--output-fps",
+        type=float,
+        default=None,
+        help=(
+            "Playback FPS of the written video. Defaults to the source FPS "
+            "(30 for a frame directory like frame_000000.tiff, which has no "
+            "intrinsic frame rate)."
+        ),
+    )
+    group.add_argument(
+        "--fps-chart",
+        default=None,
+        help="Save a per-frame throughput chart (PNG) to this path.",
+    )
+    group.add_argument(
+        "--fps-warmup",
+        type=int,
+        default=4,
+        help=(
+            "Number of leading frames eligible to be dropped from the average "
+            "FPS (default: 4). The seed frame + the first couple of propagated "
+            "frames are often cached and report an artificially high FPS."
+        ),
+    )
+    group.add_argument(
+        "--fps-outlier-ratio",
+        type=float,
+        default=1.5,
+        help=(
+            "A warm-up frame is excluded from the average only if its FPS "
+            "exceeds this multiple of the steady-state median (default: 1.5). "
+            "So a warm-up frame running at a normal rate is still counted."
+        ),
+    )
+
+
+def resolve_output_fps(args: argparse.Namespace, reader) -> float:
+    """Pick the output video's playback FPS (CLI override > source > 30)."""
+    if getattr(args, "output_fps", None) is not None:
+        return float(args.output_fps)
+    return float(reader.metadata.fps)
+
+
+def report_fps(result: TrackingResult, args: argparse.Namespace) -> None:
+    """Print the steady-state average FPS and optionally write a chart."""
+    if not result.frame_times:
+        return
+
+    warmup = getattr(args, "fps_warmup", 4)
+    ratio = getattr(args, "fps_outlier_ratio", 1.5)
+    stats = result.fps_stats(warmup=warmup, outlier_ratio=ratio)
+
+    print(
+        f"avg FPS (steady-state): {stats.average_fps:.2f} "
+        f"over {stats.num_frames} frame(s) "
+        f"[raw avg incl. warm-up: {stats.raw_average_fps:.2f}]"
+    )
+    if stats.excluded_indices:
+        print(
+            f"  excluded {len(stats.excluded_indices)} high-FPS warm-up "
+            f"frame(s) from the average: {stats.excluded_indices}"
+        )
+
+    chart_path = getattr(args, "fps_chart", None)
+    if chart_path:
+        from ..fps import save_fps_chart
+
+        path = save_fps_chart(stats, chart_path)
+        print(f"wrote FPS chart: {path}")

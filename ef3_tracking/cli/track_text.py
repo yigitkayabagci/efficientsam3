@@ -18,7 +18,14 @@ import argparse
 import sys
 from typing import List
 
-from ._common import add_edge_config_args, build_backend, edge_config_from_args
+from ._common import (
+    add_edge_config_args,
+    add_fps_args,
+    build_backend,
+    edge_config_from_args,
+    report_fps,
+    resolve_output_fps,
+)
 from ..pipeline import TrackingPipeline
 from ..text_tracker import TextTracker
 from ..video_io import VideoReader, VideoWriter
@@ -62,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip writing the annotated video and just print per-frame summaries.",
     )
     add_edge_config_args(parser)
+    add_fps_args(parser)
     return parser
 
 
@@ -91,7 +99,7 @@ def main(argv: List[str] | None = None) -> int:
             args.output,
             width=reader.width,
             height=reader.height,
-            fps=reader.metadata.fps,
+            fps=resolve_output_fps(args, reader),
         )
 
     pipeline = TrackingPipeline(
@@ -109,6 +117,7 @@ def main(argv: List[str] | None = None) -> int:
         result = pipeline.run()
 
     print(f"tracked {result.num_objects()} object(s) across {result.num_frames()} frame(s)")
+    report_fps(result, args)
     if writer is not None:
         print(f"wrote: {args.output}")
     return 0

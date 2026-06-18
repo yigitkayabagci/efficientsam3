@@ -51,6 +51,22 @@ def test_pipeline_manual_to_mp4(jpeg_video_dir: Path, mock_backend: MockBackend,
     assert output_path.stat().st_size > 0
 
 
+def test_pipeline_records_frame_times(jpeg_video_dir: Path, mock_backend: MockBackend):
+    reader = VideoReader(jpeg_video_dir)
+    tracker = TextTracker(mock_backend)
+    pipeline = TrackingPipeline(tracker, reader)  # no writer needed for timing
+    with pipeline.session():
+        pipeline.seed_with_text("car")
+        result = pipeline.run()
+
+    # One duration per propagated frame, all non-negative.
+    assert len(result.frame_times) == result.num_frames()
+    assert all(t >= 0 for t in result.frame_times)
+    # FPS accessors work end-to-end without raising.
+    assert len(result.fps_series()) == result.num_frames()
+    assert result.average_fps(warmup=2) >= 0.0
+
+
 def test_pipeline_requires_seeding_before_run(jpeg_video_dir: Path, mock_backend: MockBackend):
     reader = VideoReader(jpeg_video_dir)
     tracker = TextTracker(mock_backend)

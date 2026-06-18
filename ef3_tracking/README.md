@@ -30,6 +30,7 @@ The base SAM3 stack is the only hard requirement. From the repo root:
 pip install -e .
 pip install -e sam3            # the upstream SAM3 package
 pip install opencv-python-headless numpy Pillow pytest
+pip install matplotlib         # only needed for --fps-chart
 ```
 
 On Jetson Orin AGX use the JetPack-bundled CUDA + cuDNN; install PyTorch via
@@ -38,9 +39,36 @@ the NVIDIA-provided wheel that matches your JetPack version.
 ## Direct video input
 
 Both CLIs accept either an **MP4** (`.mp4`, `.mov`, `.avi`, `.mkv`, `.webm`) or
-a directory of JPEG / PNG frames as `--video`. SAM3 itself supports the same
-set (`sam3/sam3/model/io_utils.py`), so the predictor reads the video natively
+a directory of image frames as `--video`. Frame directories may contain
+**JPEG, PNG, TIFF or BMP** images. SAM3 itself supports the same set
+(`sam3/sam3/model/io_utils.py`), so the predictor reads the video natively
 -- you don't need to pre-extract frames.
+
+### Frame-sequence input (e.g. `frame_000000.tiff`)
+
+Point `--video` at a directory of numbered frames:
+
+```
+frames/
+  frame_000000.tiff
+  frame_000001.tiff
+  frame_000002.tiff
+  ...
+```
+
+Frames are ordered by the **trailing number** in the filename, so any prefix
+(`frame_`, `img-`, ...) works and zero-padding is optional -- `frame_9.tiff`
+still sorts before `frame_10.tiff`. A frame directory has no intrinsic frame
+rate, so the output video defaults to 30 FPS; override it with `--output-fps`.
+
+```bash
+python -m ef3_tracking.cli.track_text \
+    --video frames/ \
+    --output tracked.mp4 \
+    --output-fps 30 \
+    --prompt "the red car" \
+    --preset orin-agx
+```
 
 To dry-run the pipeline on a real mp4 *without* downloading SAM3 weights, pass
 `--backend mock` -- it routes every call through a synthetic backend, so you
@@ -49,6 +77,44 @@ get an annotated mp4 you can inspect before deploying to the edge device:
 ```bash
 python -m ef3_tracking.cli.track_text \
     --video sample.mp4 --output out.mp4 --prompt "the red car" --backend mock
+```
+
+## FPS measurement & chart
+
+Every run prints the **steady-state average FPS** and can save a per-frame
+throughput chart:
+
+```bash
+python -m ef3_tracking.cli.track_text \
+    --video frames/ --output tracked.mp4 --prompt "the red car" \
+    --fps-chart throughput.png
+```
+
+```
+avg FPS (steady-state): 21.83 over 300 frame(s) [raw avg incl. warm-up: 28.71]
+  excluded 3 high-FPS warm-up frame(s) from the average: [0, 1, 2]
+wrote FPS chart: throughput.png
+```
+
+Why the two numbers? With SAM3 the seed frame and the couple of frames right
+after it are often already computed during seeding, so the first few
+`propagate()` calls return almost instantly and report an **artificially high
+FPS**. Those leading frames are dropped from the average so it reflects real
+steady-state throughput. The exclusion is conditional, controlled by two flags:
+
+| Flag | Default | Meaning |
+| ---- | ------- | ------- |
+| `--fps-warmup` | `4` | How many *leading* frames are *eligible* to be dropped. `0` disables warm-up handling. |
+| `--fps-outlier-ratio` | `1.5` | A leading frame is dropped **only** if its FPS exceeds this multiple of the steady-state median -- so a warm-up frame running at a normal rate is still counted. |
+
+In the chart, counted frames are blue dots, excluded warm-up frames are red
+`x` markers, and the dashed green line is the reported average. The same data
+is available programmatically:
+
+```python
+result = pipeline.run()
+stats = result.fps_stats(warmup=4, outlier_ratio=1.5)
+print(stats.average_fps, stats.excluded_indices)
 ```
 
 ## Quick start -- text prompt
